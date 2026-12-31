@@ -99,7 +99,8 @@ export class Wildlife {
         const x = px + -nz * m.side, z = pz + nx * m.side;
         const d2 = (x - cam.x) ** 2 + (z - cam.z) ** 2;
         const reach = (g.q?.people || 110) * 2.2;   // ~150 m on low, ~350 m on high
-        const visible = d2 < reach * reach;
+        // turned to dust by a snap: gone for half a minute
+        const visible = d2 < reach * reach && !(m.obj.userData.dust > performance.now());
         m.obj.visible = visible;
         if (!visible) continue;
         let y;

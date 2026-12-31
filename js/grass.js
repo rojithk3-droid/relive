@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { HALF, SEA } from './config.js';
 import { wind } from './trees.js';
+import { RM } from './region.js';
 
 export class Grass {
   constructor(scene, terrain, objects) {
@@ -15,6 +16,8 @@ export class Grass {
       tHeight: { value: terrain.hTex }, tPaint: { value: terrain.wTex }, tMask: { value: objects.grassTex },
       uCenter: { value: new THREE.Vector2() }, uSize: { value: 80 }, uHalf: { value: HALF },
       uWindTime: wind.uWindTime, uWind: wind.uWind,
+      // how grassy each ground layer is (grass, soil, rock, sand); a city's asphalt layer grows none
+      uGrassW: { value: new THREE.Vector4(...(RM.grassWeights || [1.15, 0.35, -0.8, -1.2])) },
     };
   }
 
@@ -50,7 +53,7 @@ export class Grass {
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', `#include <common>
           attribute vec4 aOff;
-          uniform sampler2D tHeight, tPaint, tMask; uniform vec2 uCenter; uniform float uSize, uHalf, uWindTime, uWind;
+          uniform sampler2D tHeight, tPaint, tMask; uniform vec2 uCenter; uniform float uSize, uHalf, uWindTime, uWind; uniform vec4 uGrassW;
           varying vec3 vGrassCol; varying float vGrassT;`)
         .replace('#include <beginnormal_vertex>', `
           // wrap this blade's slot around the camera
@@ -60,7 +63,7 @@ export class Grass {
           vec4 paint = texture2D(tPaint, huv);
           float mask = texture2D(tMask, huv).r;
           float dist = length(wpos - uCenter) / (uSize * 0.5);
-          float density = paint.r * 1.15 + paint.g * 0.35 - paint.a * 1.2 - paint.b * 0.8;
+          float density = dot(paint, uGrassW);
           float keep = step(aOff.w, density) * mask * step(${(SEA + 0.35).toFixed(2)}, ground) * step(abs(wpos.x), uHalf) * step(abs(wpos.y), uHalf);
           float hgt = (0.16 + aOff.w * 0.3) * keep * smoothstep(1.0, 0.75, dist) * (0.75 + paint.r * 0.45);
           float cy = cos(aOff.z), sy = sin(aOff.z);

@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { HALF, CELL, N, CHUNK_CELLS, CHUNKS, SEED, SEA, SPAWN } from './config.js';
 import { makeNoise, smoothstep, lerp, clamp } from './noise.js';
 import { phTexture } from './assets.js';
+import { RM } from './region.js';
 
 const noise = makeNoise(SEED);
 
@@ -19,6 +20,8 @@ export const LAYERS = [
 export class Terrain {
   constructor(scene) {
     this.scene = scene;
+    // a region can bring its own four ground textures (snowfields, desert sand, red earth...)
+    if (RM.layers) LAYERS.splice(0, LAYERS.length, ...RM.layers);
     this.h = new Float32Array(N * N);        // heights
     this.w = new Uint8Array(N * N * 4);      // paint weights (grass, soil, rock, sand)
     this.chunks = [];
@@ -33,6 +36,7 @@ export class Terrain {
 
   // ---------------------------------------------------------------- generation
   baseHeight(x, z) {
+    if (RM.height) return RM.height(x, z, noise);
     const r = Math.hypot(x, z * 1.08) / (HALF * 0.9);
     const coast = noise.fbm(x / 260 + 7, z / 260 - 3, 4) * 0.16;
     const land = smoothstep(1.02, 0.66, r + coast);                       // 1 inland -> 0 open sea
@@ -40,6 +44,13 @@ export class Terrain {
     // a mountain range along the north, ridged so it reads as eroded rock
     const north = smoothstep(-40, -300, z) * smoothstep(1.0, 0.55, r);
     h += north * (noise.ridged(x / 210 + 11, z / 210 + 5, 6) * 150 - 18);
+    // sharper ridge lines and gullies on the high ground only: a second, finer ridged noise, bent by a
+    // slow warp so the crests wander instead of running in straight lines
+    const peak = smoothstep(28, 75, h) * north;
+    if (peak > 0) {
+      const wx = noise.fbm(x / 120 + 3, z / 120, 3) * 34, wz = noise.fbm(x / 120, z / 120 + 9, 3) * 34;
+      h += peak * (noise.ridged((x + wx) / 62, (z + wz) / 62, 5) - 0.45) * 30;
+    }
     // rolling hills to the east
     h += smoothstep(80, 330, x) * smoothstep(0.95, 0.5, r) * (noise.fbm(x / 140 - 9, z / 140 + 2, 4) * 22 + 10);
     // a lake to the south-west
@@ -63,6 +74,12 @@ export class Terrain {
         const x = i * CELL - HALF, z = j * CELL - HALF, k = j * N + i;
         const y = h[k];
         const sl = this.slopeAt(i, j);
+        if (RM.splat) {
+          const [gr, so, ro, sa] = RM.splat(x, z, y, sl, noise);
+          const s = gr + so + ro + sa || 1;
+          w[k * 4] = (gr / s) * 255; w[k * 4 + 1] = (so / s) * 255; w[k * 4 + 2] = (ro / s) * 255; w[k * 4 + 3] = (sa / s) * 255;
+          continue;
+        }
         const forest = smoothstep(0.05, 0.35, noise.fbm(x / 160 + 40, z / 160 - 12, 4));
         let sand = smoothstep(2.6, 1.0, y + noise.simplex(x / 18, z / 18) * 0.6);
         let rock = Math.max(smoothstep(0.55, 0.9, sl), smoothstep(60, 95, y) * 0.8);
@@ -72,7 +89,7 @@ export class Terrain {
         w[k * 4] = (grass / s) * 255; w[k * 4 + 1] = (soil / s) * 255; w[k * 4 + 2] = (rock / s) * 255; w[k * 4 + 3] = (sand / s) * 255;
       }
     }
-    this.forestMask = (x, z) => smoothstep(-0.08, 0.22, noise.fbm(x / 160 + 40, z / 160 - 12, 4));
+    this.forestMask = RM.forest || ((x, z) => smoothstep(-0.08, 0.22, noise.fbm(x / 160 + 40, z / 160 - 12, 4)));
   }
 
   slopeAt(i, j) {
@@ -148,6 +165,9 @@ export class Terrain {
       tSnow: { value: null },
       uTile: { value: new THREE.Vector4(...LAYERS.map((l) => l.tile)) },
       uWet: { value: 0 },
+      // snow on high ground (from h0, full at h1), and toward the north (-z) in regions with a cold end
+      uSnowH: { value: new THREE.Vector2(...(RM.snow?.height || [82, 104])) },
+      uSnowLat: { value: new THREE.Vector3(...(RM.snow?.lat || [1e9, 1e9 + 1, 0])) },
     };
     this.uniforms = uniforms;
     const placeholder = new THREE.DataTexture(new Uint8Array([128, 128, 255, 255]), 1, 1); placeholder.needsUpdate = true;
@@ -171,6 +191,7 @@ export class Terrain {
           uniform sampler2D tD0, tD1, tD2, tD3, tN0, tN1, tN2, tN3, tSnow;
           uniform vec4 uTile;
           uniform float uWet;
+          uniform vec2 uSnowH; uniform vec3 uSnowLat;
           varying vec4 vSplat; varying vec3 vTWPos; varying vec3 vTWNrm;
           // two scales mixed to hide tiling (one fetch on the cheap path)
           #ifdef TERRAIN_CHEAP
@@ -201,7 +222,8 @@ export class Terrain {
           vec3 tcol = c0 * hb.x + c1 * hb.y + c2 * hb.z + c3 * hb.w;
           float macro = texture2D(tD1, tuv * 0.011).g;
           tcol *= mix(0.82, 1.12, macro);
-          float snow = smoothstep(82.0, 104.0, vTWPos.y + macro * 14.0) * (1.0 - smoothstep(0.45, 0.7, slope));
+          float latSnow = smoothstep(uSnowLat.x, uSnowLat.y, -vTWPos.z + macro * 60.0) * uSnowLat.z * smoothstep(-0.6, 0.6, vTWPos.y);
+          float snow = max(smoothstep(uSnowH.x, uSnowH.y, vTWPos.y + macro * 14.0), latSnow) * (1.0 - smoothstep(0.45, 0.7, slope));
           if (snow > 0.0) tcol = mix(tcol, tdiff(tSnow, tuv / 6.0) * 1.05, snow);
           // wet sand / shoreline darkening
           tcol *= mix(0.55, 1.0, smoothstep(-0.4, 1.1, vTWPos.y));
@@ -268,10 +290,12 @@ export class Terrain {
     const g = mesh.geometry;
     const pos = g.attributes.position.array, nrm = g.attributes.normal.array, sp = g.attributes.splat.array;
     const { h, w } = this;
+    let top = -1e9;
     for (let j = 0; j < verts; j++) {
       for (let i = 0; i < verts; i++) {
         const gi = ci * CHUNK_CELLS + i, gj = cj * CHUNK_CELLS + j, k = gj * N + gi, o = j * verts + i;
         pos[o * 3] = gi * CELL - HALF; pos[o * 3 + 1] = h[k]; pos[o * 3 + 2] = gj * CELL - HALF;
+        if (h[k] > top) top = h[k];
         const a = h[gj * N + Math.max(0, gi - 1)], b = h[gj * N + Math.min(N - 1, gi + 1)];
         const c = h[Math.max(0, gj - 1) * N + gi], d = h[Math.min(N - 1, gj + 1) * N + gi];
         const nx = a - b, ny = 4 * CELL, nz = c - d, l = Math.hypot(nx, ny, nz);
@@ -284,6 +308,8 @@ export class Terrain {
     g.attributes.splat.needsUpdate = true;
     g.computeBoundingBox();
     g.computeBoundingSphere();
+    // open sea: the water is opaque a few metres down, so a chunk that is all deep seabed isn't drawn
+    mesh.visible = top > -5;
   }
 
   // ---------------------------------------------------------------- editing

@@ -270,6 +270,14 @@ export class Town {
       const reach = g.q?.people || 110;
       const far = p.pos.distanceToSquared(g.camera.position) > reach * reach;
       p.av.group.visible = !far;
+      // a superpower's effect on them (knocked back, floating, dust...): offset only for this frame
+      if (p.react && !far) {
+        const keep = p.pos.clone();
+        if (g.powers.applyReact(p)) { p.pos.copy(keep); continue; }
+        p.av.update(dt, p.pos, p.heading, p.speed, p.mode);
+        p.pos.copy(keep);
+        continue;
+      }
       if (!far) p.av.update(dt, p.pos, p.heading, p.speed, p.mode);
     }
     if (this.sprayU) { this.sprayU.uTime.value += dt; this.sprayU.uLight.value = 0.25 + g.env.daylight * 0.75; }

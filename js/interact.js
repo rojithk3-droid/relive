@@ -59,9 +59,14 @@ export class Interact {
       const busy = g.vehicles.driverOf(v) !== null;
       out.push({ kind: 'vehicle', v, s: s + 0.1, label: busy ? `Someone is using this ${v.T.label}` : `${v.T.verb} the ${v.T.label}` });
     }
-    if (g.town) for (const ia of g.town.interactables) {
-      const s = score(ia.pos, ia.kind === 'npc' ? 2.6 : 2.4);
-      if (s !== null) out.push({ ...ia, s: s - 0.2 });
+    // the town's and the region's people and landmarks (doors of legend, thrones, wells, lifts...)
+    for (const list of [g.town?.interactables, g.region?.interactables, g.people?.interactables]) {
+      if (!list) continue;
+      for (const ia of list) {
+        if (ia.enabled === false) continue;
+        const s = score(ia.pos, ia.reach || (ia.kind === 'npc' ? 2.6 : 2.4));
+        if (s !== null) out.push({ ...ia, ref: ia, s: s - 0.2 });
+      }
     }
     return out;
   }
@@ -91,7 +96,9 @@ export class Interact {
     const g = this.g;
     switch (t.kind) {
       case 'seat': {
-        g.player.sitAt(t.seat.pos.x, t.seat.pos.y - 0.47, t.seat.pos.z, t.seat.heading);
+        // beds are for lying on; everything else is sat on
+        if (ITEMS[t.rec.t]?.seat?.bed) g.player.lieAt(t.seat.pos.x, t.seat.pos.y - 0.02, t.seat.pos.z, t.seat.heading);
+        else g.player.sitAt(t.seat.pos.x, t.seat.pos.y - 0.47, t.seat.pos.z, t.seat.heading);
         g.myEmote = null; g.myAvatar.setEmote(null);
         g.sendState(true);
         g.event('sit');
@@ -122,11 +129,13 @@ export class Interact {
       case 'board': g.ui.openNotices(); break;
       case 'vehicle': g.vehicles.enter(t.v); break;
       case 'npc': {
-        const line = g.town.talk(t.person);
+        const owner = t.person.owner || g.town;
+        const line = owner.talk(t.person);
         g.ui.npcDialog(t.person, line);
         g.event('talk', t.person.def.name);
         break;
       }
+      case 'custom': t.ref.use(g, t.ref); break;
     }
     this.timer = 0;
   }
@@ -165,12 +174,12 @@ export class Interact {
       this.timer = 0.15;
       const g = this.g;
       let best = null;
-      if (!g.player.freeCam && g.player.mode !== 'sit' && !g.vehicles.driving && g.build.mode !== 'house') {
+      if (!g.player.freeCam && g.player.mode !== 'sit' && g.player.mode !== 'sleep' && !g.vehicles.driving && g.build.mode !== 'house') {
         for (const c of this.candidates()) if (!best || c.s < best.s) best = c;
       }
       this.target = best;
       if (g.vehicles.driving) this.show(`Get out of the ${g.vehicles.driving.T.label}`);
-      else if (g.player.mode === 'sit') this.show('Move to stand up');
+      else if (g.player.mode === 'sit' || g.player.mode === 'sleep') this.show(g.player.mode === 'sleep' ? 'Move to get up' : 'Move to stand up');
       else this.show(best ? best.label : '');
     }
   }

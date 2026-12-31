@@ -4,7 +4,8 @@
 import * as THREE from 'three';
 import { rng, hash2 } from './noise.js';
 import { phTexture, leafTexture } from './assets.js';
-import { HALF, SPAWN } from './config.js';
+import { HALF, SPAWN, inZone } from './config.js';
+import { RM } from './region.js';
 
 export const SPECIES = {
   oak:   { label: 'Oak',        bark: 'brown', leaf: 'oak',   h: [9, 14],  form: 'broad', depth: 3, kids: [6, 3, 3], spread: 0.95, leafSize: 2.2, leaves: 5 },
@@ -13,6 +14,15 @@ export const SPECIES = {
   pine:  { label: 'Pine',       bark: 'pine',  leaf: 'pine',  h: [13, 22], form: 'conifer' },
   palm:  { label: 'Palm',       bark: 'palm',  leaf: 'palm',  h: [7, 11],  form: 'palm' },
   bush:  { label: 'Bush',       bark: 'brown', leaf: 'bush',  h: [1.2, 2], form: 'bush' },
+  // the regions' own trees (built the first time a region or a player plants one)
+  weirwood: { label: 'Weirwood',   bark: 'bone',  leaf: 'weirwood', h: [11, 15], form: 'broad', depth: 3, kids: [7, 3, 3], spread: 1.1, leafSize: 2.3, leaves: 6 },
+  snowpine: { label: 'Snowy pine', bark: 'pine',  leaf: 'snowpine', h: [12, 20], form: 'conifer' },
+  cypress:  { label: 'Cypress',    bark: 'pine',  leaf: 'pine',  h: [10, 15], form: 'conifer', reach: 0.07 },
+  blossom:  { label: 'Cherry blossom', bark: 'brown', leaf: 'blossom', h: [6, 9], form: 'broad', depth: 3, kids: [5, 3, 3], spread: 1.05, leafSize: 1.9, leaves: 6 },
+  jacaranda: { label: 'Jacaranda', bark: 'brown', leaf: 'jacaranda', h: [8, 12], form: 'broad', depth: 3, kids: [6, 3, 3], spread: 1.1, leafSize: 2.1, leaves: 6 },
+  acacia:   { label: 'Acacia',     bark: 'brown', leaf: 'acacia', h: [6, 9], form: 'broad', depth: 2, kids: [6, 5], spread: 1.35, leafSize: 2.4, leaves: 9, flat: true },
+  dead:     { label: 'Dead tree',  bark: 'dead',  leaf: 'none',  h: [7, 12], form: 'broad', depth: 3, kids: [5, 3, 2], spread: 0.9, leafSize: 0, leaves: 0 },
+  heather:  { label: 'Heather',    bark: 'brown', leaf: 'heather', h: [0.5, 0.9], form: 'bush' },
 };
 const VARIANTS = 3;
 
@@ -64,10 +74,15 @@ function barkMaterial(kind) {
   if (barkMats[kind]) return barkMats[kind];
   const m = new THREE.MeshStandardMaterial({ color: kind === 'palm' ? '#b8a68c' : '#ffffff', roughness: 0.95 });
   if (kind === 'birch') m.map = birchBarkTexture();
-  else {
+  else if (kind === 'bone') {
+    // weirwood: smooth bone-white bark (the birch texture without its dark streaks, washed pale)
+    m.map = birchBarkTexture(); m.color.set('#f3efe6');
+    phTexture('bark_brown_02', 'nor_gl', false, '1k').then((t) => { if (t) { m.normalMap = t; m.normalScale.set(0.5, 0.5); m.needsUpdate = true; } });
+  } else {
     const id = kind === 'pine' ? 'pine_bark' : 'bark_brown_02';
+    const tint = kind === 'palm' ? '#d8c8ad' : kind === 'dead' ? '#9a958c' : '#ffffff';
     m.color.set(kind === 'palm' ? '#c9b89c' : '#8a7a6a');
-    phTexture(id, 'diff', true, '1k').then((t) => { if (t) { m.map = t; m.color.set(kind === 'palm' ? '#d8c8ad' : '#ffffff'); m.needsUpdate = true; } });
+    phTexture(id, 'diff', true, '1k').then((t) => { if (t) { m.map = t; m.color.set(tint); m.needsUpdate = true; } });
     phTexture(id, 'nor_gl', false, '1k').then((t) => { if (t) { m.normalMap = t; m.needsUpdate = true; } });
   }
   windify(m, false);
@@ -80,7 +95,7 @@ function leafMaterial(kind) {
   const map = leafTexture(kind);
   const m = new THREE.MeshStandardMaterial({ map, alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.75, metalness: 0 });
   // a touch of light transmitted through the leaves
-  m.emissive = new THREE.Color(kind === 'maple' ? '#3a1404' : '#0c1a04');
+  m.emissive = new THREE.Color({ maple: '#3a1404', weirwood: '#4a0606', blossom: '#3a1a22', jacaranda: '#1e1236', snowpine: '#10161a' }[kind] || '#0c1a04');
   m.emissiveMap = map;
   windify(m, true);
   const d = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map, alphaTest: 0.45, side: THREE.DoubleSide });
@@ -181,13 +196,14 @@ function buildBroad(sp, rnd) {
         grow(at, cd, cl, rads[fi] * (depth === 0 ? 0.55 : 0.6), depth + 1);
       }
     } else {
-      // twigs: leaf cards along the last two thirds
+      // twigs: leaf cards along the last two thirds (a flat-topped acacia keeps them level)
       for (let k = 0; k < sp.leaves; k++) {
         const t = 0.35 + rnd() * 0.65;
         const fi = Math.min(segs - 1, Math.floor(t * segs));
         const at = pts[fi].clone().lerp(pts[fi + 1], t * segs - fi);
         at.add(new THREE.Vector3(rnd() - 0.5, rnd() - 0.4, rnd() - 0.5).multiplyScalar(0.7));
-        card(leaf, at, sp.leafSize * (0.7 + rnd() * 0.6), rnd, crownC);
+        if (sp.flat) at.y = H * 0.82 + (rnd() - 0.5) * 0.6;
+        card(leaf, at, sp.leafSize * (0.7 + rnd() * 0.6), rnd, crownC, sp.flat ? 0.15 : 1);
       }
     }
   };
@@ -208,7 +224,7 @@ function buildConifer(sp, rnd) {
   for (let y = bottom; y < H - 0.4; y += 0.45 + rnd() * 0.25) {
     const t = (y - bottom) / (H - bottom);
     const n = 5 + Math.floor(rnd() * 3);
-    const reach = (1 - t) * H * 0.26 + 0.35;
+    const reach = (1 - t) * H * (sp.reach || 0.26) + 0.35;
     for (let k = 0; k < n; k++) {
       const a = (k / n) * Math.PI * 2 + rnd() * 0.8;
       const dir = new THREE.Vector3(Math.cos(a), -0.15 - rnd() * 0.25, Math.sin(a)).normalize();
@@ -316,8 +332,18 @@ export class Trees {
     this.buildVariants();
   }
 
+  // the island's six species up front; the regions' own ones the first time something plants one
   buildVariants() {
-    for (const [key, sp] of Object.entries(SPECIES)) {
+    for (const key of ['oak', 'maple', 'birch', 'pine', 'palm', 'bush']) this.ensure(key, true);
+    // bake impostors once the bark textures had a moment to arrive (and again a bit later)
+    setTimeout(() => this.bakeImpostors(), 1500);
+    setTimeout(() => this.bakeImpostors(), 8000);
+  }
+
+  ensure(key, initial) {
+    if (this.byKey[key] || !SPECIES[key]) return;
+    {
+      const sp = SPECIES[key];
       this.byKey[key] = [];
       for (let v = 0; v < VARIANTS; v++) {
         const rnd = rng(hash2(v, key.length * 31, 99) * 1e9);
@@ -347,9 +373,7 @@ export class Trees {
         this.byKey[key].push(variant);
       }
     }
-    // bake impostors once the bark textures had a moment to arrive (and again a bit later)
-    setTimeout(() => this.bakeImpostors(), 1500);
-    setTimeout(() => this.bakeImpostors(), 8000);
+    if (!initial) { clearTimeout(this.bakeLater); this.bakeLater = setTimeout(() => this.bakeImpostors(), 2500); }
   }
 
   bakeImpostors() {
@@ -385,6 +409,7 @@ export class Trees {
 
   // ---------------------------------------------------------------- instances
   add(id, species, x, y, z, ry = 0, s = 1, seed = 0) {
+    this.ensure(species);
     const list = this.byKey[species] || this.byKey.oak;
     const v = list[Math.abs(seed | 0) % list.length];
     this.remove(id);
@@ -459,6 +484,7 @@ export class Trees {
 
   // a standalone, non-instanced copy for build previews
   makePreview(species, seed = 0) {
+    this.ensure(species);
     const list = this.byKey[species] || this.byKey.oak;
     const v = list[Math.abs(seed | 0) % list.length];
     const g = new THREE.Group();
@@ -473,19 +499,23 @@ export class Trees {
   populate() {
     const t = this.terrain;
     let n = 0;
-    const step = 7;
+    const step = RM.treeStep || 7;
     for (let z = -HALF + 4; z < HALF - 4; z += step) {
       for (let x = -HALF + 4; x < HALF - 4; x += step) {
         const jx = x + (hash2(x, z, 1) - 0.5) * step * 0.9, jz = z + (hash2(x, z, 2) - 0.5) * step * 0.9;
         const y = t.heightAt(jx, jz);
-        if (y < 0.6 || y > 88) continue;
+        if (y < 0.6 || y > (RM.treeLine || 88)) continue;
         const nrm = t.normalAt(jx, jz);
         if (nrm.y < 0.82) continue;
+        // a region's castles, cities and landmarks keep their own (planted) trees (the island keeps its
+        // original numbering: players' saved 'cut' records point at natural trees by index)
+        if (RM.trees && inZone(jx, jz)) continue;
         const town = Math.hypot(jx - SPAWN.x, jz - SPAWN.z);
         const forest = t.forestMask(jx, jz);
         const r = hash2(x, z, 3);
         let species = null;
-        if (y < 3.2) { if (r < 0.12 && town > 60) species = 'palm'; }
+        if (RM.trees) species = RM.trees(jx, jz, y, forest, r, hash2(x, z, 4));
+        else if (y < 3.2) { if (r < 0.12 && town > 60) species = 'palm'; }
         else if (town < 120) { if (r < 0.006) species = 'oak'; }
         else if (r < forest * 0.7 + 0.03) {
           const r2 = hash2(x, z, 4);
@@ -546,7 +576,8 @@ export class Trees {
     }
     for (const v of this.variants) {
       v.nearBark.count = v.nN; v.nearLeaf.count = v.nN; v.midBark.count = v.nM; v.midLeaf.count = v.nM; v.far.count = v.nF;
-      for (const k of ['nearBark', 'nearLeaf', 'midBark', 'midLeaf', 'far']) v[k].instanceMatrix.needsUpdate = true;
+      // empty buckets are skipped outright (each one still costs a draw setup otherwise)
+      for (const k of ['nearBark', 'nearLeaf', 'midBark', 'midLeaf', 'far']) { v[k].instanceMatrix.needsUpdate = true; v[k].visible = v[k].count > 0; }
     }
   }
 

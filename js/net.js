@@ -2,7 +2,7 @@
 // reachable (opened from disk, or the server is off) a small in-browser stand-in keeps the same protocol
 // and saves the world to localStorage, so the game still works solo.
 
-import { WORLD_SERVER } from './config.js';
+import { WORLD_SERVER, REGION_ID } from './config.js';
 
 function token(as) {
   const key = 'rl.token' + (as ? '.' + as : '');
@@ -59,7 +59,8 @@ export class Net {
     this.ws.onopen = () => {
       opened = true; clearTimeout(fail);
       this.online = true;
-      this.ws.send('H ' + this.token + '\t' + this.profileJson);
+      // join the region this page is playing: the server keeps one world per region
+      this.ws.send('H ' + this.token + '\t' + REGION_ID + '\t' + this.profileJson);
       for (const l of this.pending) this.ws.send(l);
       this.pending = [];
       this.onStatus && this.onStatus('online');
@@ -103,12 +104,14 @@ class LocalWorld {
     this.emit = emit;
     this.uid = 'solo' + tok.slice(0, 6);
     this.state = { objects: {}, plots: {}, terrain: [], chat: [], epoch: Date.now() };
-    try { const s = JSON.parse(localStorage.getItem('rl.offlineWorld') || 'null'); if (s) this.state = s; } catch { }
+    // one saved world per region (the island keeps the original key)
+    this.key = REGION_ID === 'island' ? 'rl.offlineWorld' : 'rl.offlineWorld.' + REGION_ID;
+    try { const s = JSON.parse(localStorage.getItem(this.key) || 'null'); if (s) this.state = s; } catch { }
     this.saveTimer = 0;
   }
   save() {
     clearTimeout(this.saveTimer);
-    this.saveTimer = setTimeout(() => { try { localStorage.setItem('rl.offlineWorld', JSON.stringify(this.state)); } catch { } }, 800);
+    this.saveTimer = setTimeout(() => { try { localStorage.setItem(this.key, JSON.stringify(this.state)); } catch { } }, 800);
   }
   hello(profile) {
     const s = this.state, lines = [`Y 1\t${this.uid}\t${Date.now()}\t${s.epoch}`, 'B'];

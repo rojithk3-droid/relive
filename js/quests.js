@@ -1,7 +1,7 @@
 // The welcome tour: a short checklist that teaches the basics by doing them, and the free starter home
 // (Mira finds you an empty plot near town, claims it, and builds you a furnished cottage on it).
 import * as THREE from 'three';
-import { PLOT, TOWN, HALF, SEA, plotKey } from './config.js';
+import { PLOT, TOWN, HALF, SEA, plotKey, REGION_ID } from './config.js';
 import { generateHouse } from './houses.js';
 
 export const STEPS = [
@@ -53,7 +53,8 @@ export class Quests {
     const el = document.getElementById('quests');
     if (!el) return;
     const all = this.done.size === STEPS.length;
-    el.classList.toggle('show', !this.hidden && !all);
+    // the tour happens in the island's town; other regions have their own sights instead
+    el.classList.toggle('show', !this.hidden && !all && REGION_ID === 'island');
     el.classList.toggle('collapsed', !!this.collapsed);
     const next = STEPS.find((s) => !this.done.has(s.id));
     el.innerHTML = `

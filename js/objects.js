@@ -107,7 +107,7 @@ class Pool {
   touch() {
     if (this.lodDist) { this.lodDirty = true; return; }
     this.matAttr.needsUpdate = true; this.colAttr.needsUpdate = true;
-    for (const m of this.meshes) { m.count = this.ids.length; m.boundingSphere = null; }
+    for (const m of this.meshes) { m.count = this.ids.length; m.boundingSphere = null; m.visible = m.count > 0; }
   }
 }
 
@@ -159,7 +159,7 @@ export class WorldObjects {
       const gr = it.crop ? this.growth(rec) : 1;
       rec._ripe = gr >= 1;
       const drawn = it.crop && rec._ripe ? ITEMS[it.crop.ripe] : it;
-      const pool = this.poolFor(drawn, rec.m || drawn.mat);
+      const pool = this.poolFor(drawn, rec.m || drawn.mat, rec);
       rec._pool = pool;
       pool.upsert(rec.id, this.matrixOf(rec), rec.c ? new THREE.Color(rec.c) : null);
       if (it.light) this.lights.add(rec.id);
@@ -189,8 +189,12 @@ export class WorldObjects {
 
   get(id) { return this.recs.get(id); }
 
-  poolFor(it, matKey) {
-    const key = it.id + '|' + (it.kind === 'part' ? matKey : '');
+  // One pool per item, finish and 160 m patch of land: a pool's bounding sphere then only covers its
+  // patch, so whole neighbourhoods behind the camera (or outside the sun's shadow box) are skipped
+  // instead of every castle on the map being drawn every frame.
+  poolFor(it, matKey, rec) {
+    const cell = rec ? Math.floor(rec.x / 160) + ',' + Math.floor(rec.z / 160) : '';
+    const key = it.id + '|' + (it.kind === 'part' ? matKey : '') + '|' + cell;
     let pool = this.pools.get(key);
     if (pool) return pool;
     // photo-scanned props are detailed: draw them only within 90 m (street lamps a little further),

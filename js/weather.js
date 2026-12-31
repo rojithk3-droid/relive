@@ -7,24 +7,35 @@ import { wind as treeWind } from './trees.js';
 
 const SPELL_MS = 12 * 60 * 1000;
 export const KINDS = {
-  clear:  { cover: 0.5,  gloom: 0,    fog: 0,    rain: 0,   wind: 0.2,  storm: 0, label: 'Clear' },
-  cloudy: { cover: 0.3,  gloom: 0.3,  fog: 0.15, rain: 0,   wind: 0.4,  storm: 0, label: 'Cloudy' },
-  rain:   { cover: 0.12, gloom: 0.6,  fog: 0.35, rain: 0.7, wind: 0.55, storm: 0, label: 'Rain' },
-  storm:  { cover: 0.04, gloom: 0.82, fog: 0.5,  rain: 1,   wind: 1,    storm: 1, label: 'Thunderstorm' },
-  fog:    { cover: 0.35, gloom: 0.35, fog: 1,    rain: 0,   wind: 0.05, storm: 0, label: 'Fog' },
+  clear:    { cover: 0.5,  gloom: 0,    fog: 0,    rain: 0,   wind: 0.2,  storm: 0, snow: 0, haze: 0, label: 'Clear' },
+  cloudy:   { cover: 0.3,  gloom: 0.3,  fog: 0.15, rain: 0,   wind: 0.4,  storm: 0, snow: 0, haze: 0, label: 'Cloudy' },
+  rain:     { cover: 0.12, gloom: 0.6,  fog: 0.35, rain: 0.7, wind: 0.55, storm: 0, snow: 0, haze: 0, label: 'Rain' },
+  storm:    { cover: 0.04, gloom: 0.82, fog: 0.5,  rain: 1,   wind: 1,    storm: 1, snow: 0, haze: 0, label: 'Thunderstorm' },
+  fog:      { cover: 0.35, gloom: 0.35, fog: 1,    rain: 0,   wind: 0.05, storm: 0, snow: 0, haze: 0, label: 'Fog' },
+  // the regions' extra weather: northern snow, blizzards beyond the Wall, desert heat haze
+  snow:     { cover: 0.15, gloom: 0.45, fog: 0.45, rain: 0.75, wind: 0.45, storm: 0, snow: 1, haze: 0, label: 'Snow' },
+  blizzard: { cover: 0.03, gloom: 0.72, fog: 0.95, rain: 1,   wind: 1,    storm: 0, snow: 1, haze: 0, label: 'Blizzard' },
+  haze:     { cover: 0.62, gloom: 0,    fog: 0.3,  rain: 0,   wind: 0.12, storm: 0, snow: 0, haze: 1, label: 'Heat haze' },
 };
-const ORDER = ['clear', 'cloudy', 'rain', 'storm', 'fog'];
+const ORDER = ['clear', 'cloudy', 'rain', 'storm', 'fog', 'snow', 'blizzard', 'haze'];
+const DEFAULT_ODDS = { clear: 0.5, cloudy: 0.2, rain: 0.15, storm: 0.07, fog: 0.08 };
 
-function spellKind(n) {
-  const r = hash2(n, 17, 4242);
-  return r < 0.5 ? 'clear' : r < 0.7 ? 'cloudy' : r < 0.85 ? 'rain' : r < 0.92 ? 'storm' : 'fog';
+// which weather a 12-minute spell has: the same draw for everyone, weighted by the local climate (a
+// region's zone can make snow likely in the North, or storms around Storm's End)
+function spellKind(n, odds = DEFAULT_ODDS, salt = 0) {
+  const r = hash2(n, 17 + salt, 4242);
+  let tot = 0;
+  for (const k in odds) tot += odds[k];
+  let acc = 0;
+  for (const k in odds) { acc += odds[k] / tot; if (r < acc) return k; }
+  return 'clear';
 }
 
 export class Weather {
   constructor(game) {
     this.g = game;
     const k = KINDS.clear;
-    Object.assign(this, { cover: k.cover, gloom: 0, fog: 0, rain: 0, wind: 0.2, storm: 0 });
+    Object.assign(this, { cover: k.cover, gloom: 0, fog: 0, rain: 0, wind: 0.2, storm: 0, snow: 0, haze: 0 });
     this.kind = 'clear';
     this.flash = 0;
     this.nextBolt = 6;
@@ -33,21 +44,27 @@ export class Weather {
   }
 
   // the forecast at time t: the current spell, blended into from the previous one over 90 s
+  // the local climate's odds (from the zone the player is in), or the island's defaults
+  odds() { const z = this.g.ambience && this.g.ambience.zone; return { odds: z?.weather || DEFAULT_ODDS, salt: z?.weatherSalt || 0 }; }
+
   target(t) {
     const forced = this.g.settings.weather;
     if (forced && KINDS[forced]) return { ...KINDS[forced], kind: forced };
+    const { odds, salt } = this.odds();
     const n = Math.floor(t / SPELL_MS), into = (t - n * SPELL_MS) / 90000;
-    const cur = KINDS[spellKind(n)], prev = KINDS[spellKind(n - 1)];
+    const kind = spellKind(n, odds, salt);
+    const cur = KINDS[kind], prev = KINDS[spellKind(n - 1, odds, salt)];
     const f = Math.min(1, into);
-    const out = { kind: spellKind(n) };
-    for (const key of ['cover', 'gloom', 'fog', 'rain', 'wind', 'storm']) out[key] = prev[key] + (cur[key] - prev[key]) * f;
+    const out = { kind };
+    for (const key of ['cover', 'gloom', 'fog', 'rain', 'wind', 'storm', 'snow', 'haze']) out[key] = prev[key] + (cur[key] - prev[key]) * f;
     return out;
   }
 
   // what the sky will do next (for the HUD)
   forecast(t) {
+    const { odds, salt } = this.odds();
     const n = Math.floor(t / SPELL_MS);
-    return { now: spellKind(n), next: spellKind(n + 1), minutes: Math.ceil(((n + 1) * SPELL_MS - t) / 60000) };
+    return { now: spellKind(n, odds, salt), next: spellKind(n + 1, odds, salt), minutes: Math.ceil(((n + 1) * SPELL_MS - t) / 60000) };
   }
 
   buildRain(count) {
@@ -95,7 +112,7 @@ export class Weather {
     const tgt = this.target(g.now());
     this.kind = tgt.kind;
     const k = 1 - Math.exp(-dt * 0.5);
-    for (const key of ['cover', 'gloom', 'fog', 'rain', 'wind', 'storm']) this[key] += (tgt[key] - this[key]) * k;
+    for (const key of ['cover', 'gloom', 'fog', 'rain', 'wind', 'storm', 'snow', 'haze']) this[key] += (tgt[key] - this[key]) * k;
 
     // under a roof? (a solid surface overhead within 8 m) - rain stops falling around you
     this.roofTimer = (this.roofTimer || 0) - dt;
@@ -124,14 +141,18 @@ export class Weather {
     u.uCam.value.copy(cam);
     const windDir = new THREE.Vector2(Math.cos(1.1), Math.sin(1.1)).multiplyScalar(2 + this.wind * 9);
     u.uWind.value.copy(windDir);
-    u.uSnow.value = THREE.MathUtils.smoothstep(cam.y, 70, 90);
+    // rain turns to snow up high, in snowy weather, and wherever the local climate is freezing
+    const cold = g.ambience?.climate?.cold || 0;
+    const snowy = Math.max(THREE.MathUtils.smoothstep(cam.y, 70, 90), this.snow, cold > 0.6 ? 1 : 0);
+    u.uSnow.value = snowy;
     u.uAmount.value = this.indoors ? 0 : this.rain;
     u.uColor.value.setScalar(0.35 + g.env.daylight * 0.45);
     this.rainMesh.visible = this.rain > 0.01;
+    this.snowing = snowy > 0.5;
 
     // hand the mood to the sky/terrain/trees
-    g.env.weather = { cover: this.cover, gloom: this.gloom, fog: this.fog, flash: this.flash };
-    g.terrain.uniforms.uWet.value = Math.min(1, this.rain * 1.3);
+    g.env.weather = { cover: this.cover, gloom: this.gloom, fog: this.fog, flash: this.flash, haze: this.haze };
+    g.terrain.uniforms.uWet.value = Math.min(1, this.rain * 1.3) * (1 - snowy);
     treeWind.uWind.value = 0.6 + this.wind * 2.2;
   }
 }

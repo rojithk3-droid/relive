@@ -19,6 +19,7 @@ export const CATEGORIES = [
   { id: 'garden',    label: 'Garden (grows!)' },
   { id: 'vehicles',  label: 'Vehicles' },
   { id: 'nature',    label: 'Trees & nature' },
+  { id: 'landmark',  label: 'Castles & landmarks' },
 ];
 
 // how long a planted crop takes to ripen (server clock, so everyone sees the same stage)
@@ -28,6 +29,9 @@ export const WALL_MATS = ['plaster', 'plaster2', 'greyrender', 'brick', 'plaster
 export const FLOOR_MATS = ['floorwood', 'parquet', 'laminate', 'tiles', 'marbletile', 'terrazzo', 'concfloor', 'concrete', 'granite', 'stonetiles', 'wood', 'wooddark', 'marble', 'pavers', 'cobble', 'paint'];
 export const ROOF_MATS = ['roofclay', 'roofslate', 'roofred', 'roofgrey', 'corrugated', 'wooddark', 'metal', 'concrete'];
 export const GROUND_MATS = ['asphalt', 'pavers', 'cobble', 'patterned', 'stonetiles', 'gravel', 'concrete', 'granite', 'wood', 'weathered'];
+// the regions' castle and city finishes, open to everyone
+export const STONE_MATS = ['castle', 'castlered', 'medieval', 'medieval2', 'stonebrick', 'castlewall', 'medwall', 'mossy', 'defense', 'roughblock', 'stacked', 'sandblocks', 'sandstone8', 'redsand', 'pinkstone', 'whitestone', 'marblewhite', 'rockwall', 'plasterstone', 'ice', 'snowpack', 'obsidian', 'gold', 'bronze', 'stone', 'stonewall', 'sandstone', 'marble', 'brick', 'concrete'];
+export const ANY_MATS = [...STONE_MATS, 'roughwood', 'oldwood', 'wooddark', 'wood', 'roofslate', 'roofclay', 'roofred', 'roofgrey', 'concrete2', 'painted', 'glasstower', 'office', 'apartment', 'deco', 'gothic', 'steel', 'iron', 'brass', 'vibranium', 'redcloth', 'blackpaint', 'whitepaint', 'hedge', 'paint', 'glass', 'emissive', 'neonpink', 'neonblue', 'neoncyan', 'neonred', 'neongreen', 'neongold', 'neonviolet', 'fire', 'wildfire', 'rainbow', 'worn', 'asphalt', 'cobble', 'water'];
 
 // ------------------------------------------------------------------ geometry helpers
 class Shape {
@@ -231,6 +235,78 @@ def('fountain', { label: 'Fountain', cat: 'outdoor', kind: 'part', mat: 'sandsto
   cols: [...[0, 1, 2, 3, 4, 5, 6, 7].map((i) => { const a = (i / 8) * Math.PI * 2; return { b: [Math.cos(a) * 3.1, 0.3, Math.sin(a) * 3.1, 1.25, 0.3, 1.25] }; }), { b: [0, 1, 0, 0.55, 1, 0.55] }] });
 def('signpost', { label: 'Sign post', cat: 'outdoor', kind: 'part', mat: 'wooddark', mats: ['wooddark', 'wood', 'weathered', 'metal'], snap: 'free', size: [1.4, 2.4, 0.2], slots: [null, 'signwood'],
   shape: () => new Shape().box(0, 0.12, 2.4, 0.12, 0, 1.2, 0).box(1, 1.3, 0.32, 0.05, 0.45, 2.05, 0).box(1, 1.1, 0.32, 0.05, -0.35, 1.6, 0), cols: [{ b: [0, 1.2, 0, 0.08, 1.2, 0.08] }] });
+
+// ---- landmark blocks: unit shapes (1 m) that the regions stretch into castles, towers, domes and
+// skyscrapers with the record's scale. Hidden from the build menu; the castle pieces below are not.
+const HID = 'hidden';
+def('blk', { label: 'Block', cat: HID, kind: 'part', mat: 'castle', mats: ANY_MATS, snap: 'free', size: [1, 1, 1],
+  shape: () => new Shape().box(0, 1, 1, 1, 0, 0.5, 0), cols: [{ b: [0, 0.5, 0, 0.5, 0.5, 0.5] }] });
+// a round tower body; two crossed boxes make an octagon-ish collider close to the circle
+const CYL_COLS = [{ b: [0, 0.5, 0, 0.5, 0.5, 0.36] }, { b: [0, 0.5, 0, 0.36, 0.5, 0.5] }];
+def('blk_cyl', { label: 'Cylinder', cat: HID, kind: 'part', mat: 'castle', mats: ANY_MATS, snap: 'free', size: [1, 1, 1],
+  shape: () => new Shape().cyl(0, 0.5, 0.5, 1, 0, 0.5, 0, 28), cols: CYL_COLS });
+def('blk_taper', { label: 'Tapered tower', cat: HID, kind: 'part', mat: 'castle', mats: ANY_MATS, snap: 'free', size: [1, 1, 1],
+  shape: () => new Shape().cyl(0, 0.38, 0.5, 1, 0, 0.5, 0, 28), cols: [{ b: [0, 0.5, 0, 0.4, 0.5, 0.3] }, { b: [0, 0.5, 0, 0.3, 0.5, 0.4] }] });
+def('blk_cone', { label: 'Cone roof', cat: HID, kind: 'part', mat: 'roofslate', mats: ANY_MATS, snap: 'free', size: [1, 1, 1],
+  shape: () => new Shape().cyl(0, 0.0, 0.5, 1, 0, 0.5, 0, 24), cols: [{ b: [0, 0.2, 0, 0.32, 0.2, 0.32] }] });
+def('blk_spire', { label: 'Spire', cat: HID, kind: 'part', mat: 'roofslate', mats: ANY_MATS, snap: 'free', size: [1, 1, 1],
+  shape: () => new Shape().cyl(0, 0.0, 0.5, 1, 0, 0.5, 0, 8), cols: [] });
+def('blk_pyr', { label: 'Pyramid', cat: HID, kind: 'part', mat: 'sandblocks', mats: ANY_MATS, snap: 'free', size: [1, 1, 1],
+  shape: () => { const g = new THREE.ConeGeometry(0.7071, 1, 4, 1); g.rotateY(Math.PI / 4); g.translate(0, 0.5, 0); return new Shape().add(0, g); },
+  cols: [0, 1, 2, 3, 4, 5].map((i) => { const h = (1 - i / 6) * 0.5; return { b: [0, (i + 0.5) / 6, 0, h, 0.5 / 6, h] }; }) });
+def('blk_dome', { label: 'Dome', cat: HID, kind: 'part', mat: 'marblewhite', mats: ANY_MATS, snap: 'free', size: [1, 0.5, 1],
+  shape: () => new Shape().add(0, new THREE.SphereGeometry(0.5, 32, 12, 0, Math.PI * 2, 0, Math.PI / 2)), cols: [{ b: [0, 0.18, 0, 0.42, 0.18, 0.42] }, { b: [0, 0.38, 0, 0.3, 0.08, 0.3] }] });
+def('blk_onion', { label: 'Onion dome', cat: HID, kind: 'part', mat: 'marblewhite', mats: ANY_MATS, snap: 'free', size: [1, 1.3, 1],
+  shape: () => {
+    // a lathe profile: bulb swelling past the drum, pinched to a point at the top
+    const pts = [];
+    for (let i = 0; i <= 16; i++) { const t = i / 16; const r = t < 0.55 ? 0.42 + Math.sin(t / 0.55 * Math.PI * 0.6) * 0.14 : 0.56 * Math.pow(Math.cos((t - 0.55) / 0.45 * Math.PI / 2), 1.4); pts.push(new THREE.Vector2(Math.max(0.001, r), t * 1.3)); }
+    return new Shape().add(0, new THREE.LatheGeometry(pts, 28));
+  }, cols: [{ b: [0, 0.3, 0, 0.4, 0.3, 0.4] }] });
+def('blk_gable', { label: 'Gable roof block', cat: HID, kind: 'part', mat: 'roofslate', mats: ANY_MATS, snap: 'free', size: [1, 1, 1],
+  shape: () => { const sh = new THREE.Shape(); sh.moveTo(-0.5, 0); sh.lineTo(0.5, 0); sh.lineTo(0, 1); sh.lineTo(-0.5, 0); const g = new THREE.ExtrudeGeometry(sh, { depth: 1, bevelEnabled: false }); g.translate(0, 0, -0.5); g.rotateY(Math.PI / 2); return new Shape().add(0, g); },
+  cols: [{ r: [0, 0.5, -0.25, 0.5, 0.5, 0.25], dir: 1 }, { r: [0, 0.5, 0.25, 0.5, 0.5, 0.25], dir: -1 }] });
+def('blk_ramp', { label: 'Ramp block', cat: HID, kind: 'part', mat: 'castle', mats: ANY_MATS, snap: 'free', size: [1, 1, 1],
+  shape: () => { const sh = new THREE.Shape(); sh.moveTo(-0.5, 0); sh.lineTo(0.5, 0); sh.lineTo(0.5, 1); sh.lineTo(-0.5, 0); const g = new THREE.ExtrudeGeometry(sh, { depth: 1, bevelEnabled: false }); g.translate(0, 0, -0.5); g.rotateY(-Math.PI / 2); return new Shape().add(0, g); },
+  cols: [{ r: [0, 0.5, 0, 0.5, 0.5, 0.5], dir: 1 }] });
+def('blk_arch', { label: 'Arch', cat: HID, kind: 'part', mat: 'castle', mats: ANY_MATS, snap: 'free', size: [1, 1, 1],
+  shape: () => { const sh = new THREE.Shape(); sh.moveTo(-0.5, 0); sh.lineTo(-0.5, 1); sh.lineTo(0.5, 1); sh.lineTo(0.5, 0); sh.lineTo(0.32, 0); sh.lineTo(0.32, 0.55); sh.absarc(0, 0.55, 0.32, 0, Math.PI, false); sh.lineTo(-0.32, 0); sh.lineTo(-0.5, 0); const g = new THREE.ExtrudeGeometry(sh, { depth: 1, bevelEnabled: false, curveSegments: 12 }); g.translate(0, 0, -0.5); return new Shape().add(0, g); },
+  cols: [{ b: [-0.41, 0.5, 0, 0.09, 0.5, 0.5] }, { b: [0.41, 0.5, 0, 0.09, 0.5, 0.5] }, { b: [0, 0.94, 0, 0.5, 0.06, 0.5] }] });
+// a ring of crenels (merlons) for a round tower top: radius 1, merlons 0.6 tall
+def('blk_crown', { label: 'Tower crown', cat: HID, kind: 'part', mat: 'castle', mats: ANY_MATS, snap: 'free', size: [2, 0.6, 2],
+  shape: () => { const s = new Shape(); for (let i = 0; i < 12; i++) { const a = (i / 12) * Math.PI * 2; s.box(0, 0.32, 0.6, 0.14, Math.cos(a) * 0.93, 0.3, Math.sin(a) * 0.93, 0, -a + Math.PI / 2); } return s; },
+  cols: [0, 1, 2, 3].map((i) => { const a = (i / 4) * Math.PI * 2; return { b: [Math.cos(a) * 0.93, 0.3, Math.sin(a) * 0.93, Math.abs(Math.sin(a)) * 0.5 + 0.07, 0.3, Math.abs(Math.cos(a)) * 0.5 + 0.07] }; }) });
+// a 4 m run of parapet: low wall with two merlons, the walkway side open
+def('blk_parapet', { label: 'Parapet', cat: HID, kind: 'part', mat: 'castle', mats: ANY_MATS, snap: 'free', size: [4, 1.6, 0.6],
+  shape: () => new Shape().box(0, 4, 0.9, 0.6, 0, 0.45, 0).box(0, 1.1, 0.7, 0.6, -1, 1.25, 0).box(0, 1.1, 0.7, 0.6, 1, 1.25, 0), cols: [{ b: [0, 0.6, 0, 2, 0.6, 0.3] }] });
+// window openings set into a wall face: dark glass that glows warm after dark
+def('window_slit', { label: 'Arrow slit', cat: HID, kind: 'part', mat: 'castle', mats: ANY_MATS, snap: 'free', size: [0.6, 1.6, 0.3], slots: [null, 'warmwin'],
+  shape: () => new Shape().box(0, 0.6, 0.12, 0.3, 0, 1.54, 0).box(0, 0.6, 0.12, 0.3, 0, 0.06, 0).box(1, 0.36, 1.36, 0.06, 0, 0.8, 0.13), cols: [] });
+def('window_arch', { label: 'Arched window', cat: HID, kind: 'part', mat: 'castle', mats: ANY_MATS, snap: 'free', size: [1.4, 2.6, 0.3], slots: [null, 'warmwin'],
+  shape: () => { const s = new Shape(); s.box(0, 1.4, 0.16, 0.34, 0, 0.08, 0.02); s.box(0, 0.14, 2.0, 0.34, -0.63, 1.0, 0.02); s.box(0, 0.14, 2.0, 0.34, 0.63, 1.0, 0.02); const ar = new THREE.TorusGeometry(0.63, 0.08, 6, 12, Math.PI); ar.translate(0, 2.0, 0.02); s.add(0, ar); const gl = new THREE.CircleGeometry(0.56, 12, 0, Math.PI); gl.translate(0, 2.0, 0.1); s.add(1, gl); s.box(1, 1.12, 1.84, 0.02, 0, 1.08, 0.1); return s; }, cols: [] });
+
+// ---- castle pieces anyone can build with (Castles & landmarks)
+def('castle_wall', { label: 'Castle wall', cat: 'landmark', kind: 'part', mat: 'castle', mats: STONE_MATS, snap: 'edge', size: [4, 6, 1.6],
+  shape: () => new Shape().box(0, 4, 5, 1.6, 0, 2.5, 0).box(0, 4, 0.5, 0.45, 0, 5.25, 0.58).box(0, 1.2, 0.6, 0.45, -1.2, 5.8, 0.58).box(0, 1.2, 0.6, 0.45, 1.2, 5.8, 0.58),
+  cols: [{ b: [0, 2.5, 0, 2, 2.5, 0.8] }, { b: [0, 5.55, 0.58, 2, 0.55, 0.23] }] });
+def('castle_tower', { label: 'Castle tower', cat: 'landmark', kind: 'part', mat: 'castle', mats: STONE_MATS, snap: 'grid4', size: [6, 12, 6],
+  shape: () => { const s = new Shape().cyl(0, 3, 3.2, 11, 0, 5.5, 0, 24); for (let i = 0; i < 12; i++) { const a = (i / 12) * Math.PI * 2; s.box(0, 1, 1, 0.5, Math.cos(a) * 2.85, 11.5, Math.sin(a) * 2.85, 0, -a + Math.PI / 2); } return s; },
+  cols: [{ b: [0, 5.5, 0, 3.1, 5.5, 2.2] }, { b: [0, 5.5, 0, 2.2, 5.5, 3.1] }] });
+def('castle_gate', { label: 'Castle gatehouse', cat: 'landmark', kind: 'part', mat: 'castle', mats: STONE_MATS, snap: 'edge', size: [8, 8, 3], slots: [null, 'iron'],
+  shape: () => { const s = new Shape().box(0, 2.5, 8, 3, -2.75, 4, 0).box(0, 2.5, 8, 3, 2.75, 4, 0).box(0, 3, 3, 3, 0, 6.5, 0); for (const x of [-3.4, -1.2, 1.2, 3.4]) s.box(0, 0.9, 0.7, 3, x, 8.35, 0); for (let i = 0; i < 6; i++) s.box(1, 0.08, 3.4, 0.1, -1.25 + i * 0.5, 3.3, -1.3); s.box(1, 3, 0.08, 0.1, 0, 2.2, -1.3); return s; },
+  cols: [{ b: [-2.75, 4, 0, 1.25, 4, 1.5] }, { b: [2.75, 4, 0, 1.25, 4, 1.5] }, { b: [0, 6.5, 0, 1.5, 1.5, 1.5] }] });
+def('castle_keep', { label: 'Square keep', cat: 'landmark', kind: 'part', mat: 'castle', mats: STONE_MATS, snap: 'grid4', size: [8, 14, 8],
+  shape: () => { const s = new Shape().box(0, 8, 13, 8, 0, 6.5, 0); for (let i = 0; i < 4; i++) for (const sd of [-1, 1]) { s.box(0, 1.2, 1, 0.6, -2.8 + i * 1.87, 13.5, sd * 3.7); s.box(0, 0.6, 1, 1.2, sd * 3.7, 13.5, -2.8 + i * 1.87); } return s; },
+  cols: [{ b: [0, 6.5, 0, 4, 6.5, 4] }] });
+def('banner_pole', { label: 'Banner (pole)', cat: 'landmark', kind: 'part', mat: 'redcloth', mats: ['redcloth', 'blackpaint', 'whitepaint', 'paint', 'gold', 'hedge', 'neonviolet'], snap: 'free', size: [1.4, 5, 0.2], slots: [null, 'iron'],
+  shape: () => new Shape().box(0, 1.2, 2.6, 0.04, 0.68, 3.4, 0).cyl(1, 0.05, 0.06, 5, 0, 2.5, 0, 8).box(1, 1.5, 0.06, 0.06, 0.7, 4.75, 0), cols: [{ b: [0, 2.5, 0, 0.08, 2.5, 0.08] }] });
+def('torch', { label: 'Wall torch', cat: 'landmark', kind: 'part', mat: 'iron', mats: ['iron', 'brass', 'gold', 'roughwood'], snap: 'free', size: [0.3, 0.9, 0.3], slots: [null, 'fire'],
+  light: { y: 0.95, color: '#ffa04a', intensity: 9, distance: 12 },
+  shape: () => new Shape().cyl(0, 0.04, 0.06, 0.6, 0, 0.3, 0, 6).cyl(0, 0.12, 0.06, 0.18, 0, 0.66, 0, 8).add(1, (() => { const g = new THREE.ConeGeometry(0.1, 0.32, 6); g.translate(0, 0.9, 0); return g; })()), cols: [] });
+def('brazier', { label: 'Brazier', cat: 'landmark', kind: 'part', mat: 'iron', mats: ['iron', 'brass', 'gold', 'stone'], snap: 'free', size: [0.9, 1.4, 0.9], slots: [null, 'fire'],
+  light: { y: 1.5, color: '#ff9440', intensity: 18, distance: 16 },
+  shape: () => { const s = new Shape(); for (let i = 0; i < 3; i++) { const a = (i / 3) * Math.PI * 2; s.box(0, 0.05, 1.0, 0.05, Math.cos(a) * 0.3, 0.5, Math.sin(a) * 0.3); } s.cyl(0, 0.45, 0.3, 0.32, 0, 1.12, 0, 14); const f = new THREE.ConeGeometry(0.34, 0.6, 7); f.translate(0, 1.55, 0); s.add(1, f); return s; },
+  cols: [{ b: [0, 0.65, 0, 0.35, 0.65, 0.35] }] });
 
 // ---- lighting (procedural ones; Poly Haven lamps below)
 def('lamp_post', { label: 'Lamp post', cat: 'lighting', kind: 'part', mat: 'metal', mats: ['metal', 'paint', 'wooddark'], snap: 'grid1', size: [0.5, 4.2, 0.5], slots: [null, 'emissive'],

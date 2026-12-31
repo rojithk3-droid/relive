@@ -5,6 +5,8 @@ import { Sky } from 'three/addons/objects/Sky.js';
 import { HALF, SEA } from './config.js';
 import { smoothstep, lerp } from './noise.js';
 import { waterNormals } from './assets.js';
+import { RM } from './region.js';
+import { HdriSky, volumetricCloudMaterial } from './cinematic.js';
 
 export class Environment {
   constructor(renderer, scene, terrain) {
@@ -23,6 +25,11 @@ export class Environment {
     this.sky.material.uniforms.rayleigh.value = 1.2;
     this.sky.material.uniforms.mieCoefficient.value = 0.004;
     this.sky.material.uniforms.mieDirectionalG.value = 0.86;
+    // skyGain keeps the midday sky blue instead of clipping to white (which also made
+    // the bloom glow over everything); the reflection render below always uses the full brightness
+    this.skyGain = { value: 1 };
+    this.sky.material.uniforms.uGain = this.skyGain;
+    this.sky.material.fragmentShader = 'uniform float uGain;\n' + this.sky.material.fragmentShader.replace('vec4( retColor, 1.0 )', 'vec4( pow( retColor, vec3( mix( 1.9, 1.0, uGain ) ) ) * uGain, 1.0 )');
     this.sky.frustumCulled = false;
     scene.add(this.sky);
 
@@ -98,7 +105,7 @@ export class Environment {
           float t = (700.0 - cameraPosition.y) / max(d.y, 0.02);
           vec2 p = (cameraPosition.xz + d.xz * t) * 0.00055 + vec2(uTime * 0.004, uTime * 0.0015);
           float base = fbm(p, 5);
-          float dens = smoothstep(uCover, uCover + 0.32, base);
+          float dens = smoothstep(uCover - 0.1, uCover + 0.18, base);
           if (dens < 0.003) discard;
           // light: sample the noise a little toward the sun; denser there = this side is in self-shadow
           float toward = fbm(p + uSun.xz * 0.06, 3) + 0.0625;
@@ -108,6 +115,8 @@ export class Environment {
           col *= mix(0.05, 1.0, uDay);
           float a = dens * smoothstep(0.0, 0.12, d.y) * 0.92;
           gl_FragColor = vec4(col, a);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
         }`,
     });
     this.clouds = new THREE.Mesh(new THREE.SphereGeometry(4000, 32, 12, 0, Math.PI * 2, 0, Math.PI / 2), m);
@@ -123,6 +132,9 @@ export class Environment {
       uSun: { value: this.sunDir }, uSunCol: { value: new THREE.Color(1, 1, 1) },
       uHorizon: { value: new THREE.Color(0.7, 0.8, 0.9) }, uZenith: { value: new THREE.Color(0.25, 0.45, 0.8) },
       uDay: { value: 1 }, uHalf: { value: HALF },
+      // a region can colour its sea (Tarth's sapphire water, a Highland loch's peat brown)
+      uShallow: { value: new THREE.Color(...(RM.water?.shallow || [0.09, 0.38, 0.36])) },
+      uDeep: { value: new THREE.Color(...(RM.water?.deep || [0.01, 0.06, 0.10])) },
     }]);
     this.waterUniforms.tHeight.value = this.terrain.hTex;
     waterNormals().then((t) => { if (t) this.waterUniforms.tNorm.value = t; });
@@ -139,7 +151,7 @@ export class Environment {
         #include <common>
         #include <fog_pars_fragment>
         uniform float uTime, uDay, uHalf; uniform sampler2D tNorm, tHeight;
-        uniform vec3 uSun, uSunCol, uHorizon, uZenith;
+        uniform vec3 uSun, uSunCol, uHorizon, uZenith, uShallow, uDeep;
         varying vec3 vW;
         vec3 wn(vec2 uv){ vec3 t = texture2D(tNorm, uv).rgb * 2.0 - 1.0; return t; }
         void main(){
@@ -160,7 +172,7 @@ export class Environment {
           vec2 huv = (p + uHalf) / (2.0 * uHalf);
           float ground = (huv.x < 0.0 || huv.y < 0.0 || huv.x > 1.0 || huv.y > 1.0) ? -26.0 : texture2D(tHeight, huv).r;
           float depth = max(0.0, ${SEA.toFixed(1)} - ground);
-          vec3 shallow = vec3(0.09, 0.38, 0.36), deep = vec3(0.01, 0.06, 0.10);
+          vec3 shallow = uShallow, deep = uDeep;
           vec3 body = mix(shallow, deep, 1.0 - exp(-depth * 0.22));
           float sunUp = max(uSun.y, 0.0);
           body *= mix(0.04, 1.0, uDay) * (0.55 + 0.45 * sunUp);
@@ -184,6 +196,16 @@ export class Environment {
     this.water.renderOrder = 1;
     this.water.frustumCulled = false;
     this.scene.add(this.water);
+  }
+
+  // photographed skies light every preset; High and Ultra also get ray-marched clouds instead of the flat deck
+  setCinematic(on) {
+    this.cine = on;
+    this.flatCloud = this.flatCloud || this.clouds.material;
+    this.hdri = this.hdri || new HdriSky(this.renderer);
+    this.hdri.load();
+    if (on) this.volCloud = this.volCloud || volumetricCloudMaterial(this.cloudUniforms);
+    this.clouds.material = on ? this.volCloud : this.flatCloud;
   }
 
   setShadowSize(n) {
@@ -213,8 +235,12 @@ export class Environment {
     u.rayleigh.value = lerp(1.6, 2.8, golden);
     u.turbidity.value = lerp(1.6, 6, golden);
 
-    // sun light: warm and low at the ends of the day
+    // sun light: warm and low at the ends of the day; a region's local mood tints it (the cold blue light
+    // of the North, Dorne's hot gold)
+    const A = this.ambient || { cold: 0, warm: 0, fog: 0, tint: null };
     const sunCol = new THREE.Color().setRGB(1, lerp(0.97, 0.62, golden), lerp(0.92, 0.38, golden));
+    if (A.cold) sunCol.lerp(new THREE.Color(0.78, 0.88, 1.0), A.cold * 0.35);
+    if (A.warm) sunCol.lerp(new THREE.Color(1.0, 0.86, 0.62), A.warm * 0.3);
     this.sun.color.copy(sunCol);
     this.sun.intensity = smoothstep(-0.03, 0.18, elev) * 3.2 * (1 - W.gloom * 0.8);
     this.sun.visible = elev > -0.05;
@@ -244,8 +270,12 @@ export class Environment {
     horizon.lerp(grey, W.gloom * 0.85);
     zenith.lerp(grey.clone().multiplyScalar(0.8), W.gloom * 0.9);
     if (W.flash > 0) { horizon.lerp(new THREE.Color(0.85, 0.88, 1), W.flash * 0.6); zenith.lerp(new THREE.Color(0.7, 0.75, 0.95), W.flash * 0.5); }
+    if (A.cold) horizon.lerp(new THREE.Color(0.62, 0.7, 0.78).multiplyScalar(lerp(0.08, 1, day)), A.cold * 0.35);
+    if (A.warm || W.haze) horizon.lerp(new THREE.Color(0.95, 0.8, 0.6).multiplyScalar(lerp(0.08, 1, day)), Math.max(A.warm * 0.3, (W.haze || 0) * 0.45));
+    if (A.tint) horizon.lerp(new THREE.Color(...A.tint).multiplyScalar(lerp(0.1, 1, day)), A.tintAmt ?? 0.4);
     this.scene.fog.color.copy(horizon);
-    this.scene.fog.density = 0.0011 + W.fog * 0.011;
+    // big regions carry a little more haze, which also hides how far away the map ends
+    this.scene.fog.density = (RM.fog ?? 0.0011) + W.fog * 0.011 + (A.fog || 0);
     this.skyGloom = W.gloom;
     this.waterUniforms.uHorizon.value.copy(horizon);
     this.waterUniforms.uZenith.value.copy(zenith);
@@ -283,9 +313,14 @@ export class Environment {
     if (!this.envRT || s.distanceTo(this.lastEnvSun) > 0.03) {
       this.lastEnvSun.copy(s);
       const old = this.envRT;
+      this.skyGain.value = 1;
       this.envRT = this.pmrem.fromScene(this.envScene, 0, 1, 2000);
       this.scene.environment = this.envRT.texture;
       if (old) old.dispose();
     }
+    this.skyGain.value = lerp(1, 0.42, smoothstep(0.1, 0.5, elev));
+    const photo = this.hdri && this.hdri.pick(elev, W.gloom);
+    this.scene.environment = photo || this.envRT.texture;
+    if (photo) this.scene.environmentIntensity *= 0.8;
   }
 }

@@ -4,9 +4,14 @@ import * as THREE from 'three';
 import { MODES } from './build.js';
 import { BODIES } from './assets.js';
 import { HATS } from './avatar.js';
+import { SKINS, HAIRS } from './costume.js';
+
+const HAIR_STYLES = { short: 'Short', slick: 'Slicked back', curly: 'Curly', spiky: 'Spiky', afro: 'Afro', long: 'Long', ponytail: 'Ponytail', bun: 'Bun', braid: 'Braid', mohawk: 'Mohawk', bald: 'Shaved' };
+const CLOTHES = { casual: 'T-shirt and jeans', smart: 'Suit', dress: 'Dress' };
 import { KINDS as WEATHER } from './weather.js';
 import { homeOf } from './quests.js';
-import { HALF, N, CELL, SEA, PLOT, plotOrigin } from './config.js';
+import { HALF, N, CELL, SEA, PLOT, plotOrigin, REGION_ID, REGIONS, REGION } from './config.js';
+import { RM } from './region.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const $ = (s) => document.querySelector(s);
@@ -122,6 +127,14 @@ export class UI {
     let body = p.body, color = p.color;
     $('#w-bodies').onclick = (e) => { const b = e.target.closest('[data-body]'); if (!b) return; body = b.dataset.body; $('#w-bodies').querySelectorAll('.chip').forEach((x) => x.classList.toggle('on', x === b)); };
     $('#w-colors').onclick = (e) => { const b = e.target.closest('[data-color]'); if (!b) return; color = b.dataset.color; $('#w-colors').querySelectorAll('.sw').forEach((x) => x.classList.toggle('on', x === b)); };
+    // skin, hair and clothes (unset: picked from the name, so everyone starts different)
+    let skin = p.skin, hair = p.hair;
+    $('#w-skins').innerHTML = SKINS.map((c) => `<button class="sw ${c === skin ? 'on' : ''}" data-v="${c}" style="background:${c}"></button>`).join('');
+    $('#w-hairs').innerHTML = HAIRS.map((c) => `<button class="sw ${c === hair ? 'on' : ''}" data-v="${c}" style="background:${c}"></button>`).join('');
+    $('#w-skins').onclick = (e) => { const b = e.target.closest('[data-v]'); if (!b) return; skin = b.dataset.v; $('#w-skins').querySelectorAll('.sw').forEach((x) => x.classList.toggle('on', x === b)); };
+    $('#w-hairs').onclick = (e) => { const b = e.target.closest('[data-v]'); if (!b) return; hair = b.dataset.v; $('#w-hairs').querySelectorAll('.sw').forEach((x) => x.classList.toggle('on', x === b)); };
+    $('#w-hairstyle').innerHTML = `<option value="">Any</option>` + Object.entries(HAIR_STYLES).map(([k, l]) => `<option value="${k}" ${k === p.hairStyle ? 'selected' : ''}>${l}</option>`).join('');
+    $('#w-outfit').innerHTML = `<option value="">Any</option>` + Object.entries(CLOTHES).map(([k, l]) => `<option value="${k}" ${k === p.outfit ? 'selected' : ''}>${l}</option>`).join('');
     $('#w-hat').innerHTML = Object.entries(HATS).map(([k, l]) => `<option value="${k}" ${k === (p.hat || 'none') ? 'selected' : ''}>${l}</option>`).join('');
     $('#w-hatcolor').value = p.hatColor || '#3a5a8c';
     $('#w-glasses').checked = !!p.glasses;
@@ -132,7 +145,7 @@ export class UI {
     $('#w-go').onclick = () => {
       const name = $('#w-name').value.trim().replace(/\s+/g, ' ').slice(0, 24);
       if (name.length < 2) { $('#w-name').focus(); $('#w-name').classList.add('bad'); return; }
-      const prof = { name, body, color, hat: $('#w-hat').value, hatColor: $('#w-hatcolor').value, glasses: $('#w-glasses').checked || undefined, height: +$('#w-height').value };
+      const prof = { name, body, color, skin, hair, hairStyle: $('#w-hairstyle').value || undefined, outfit: $('#w-outfit').value || undefined, hat: $('#w-hat').value, hatColor: $('#w-hatcolor').value, glasses: $('#w-glasses').checked || undefined, height: +$('#w-height').value };
       w.classList.remove('show');
       if (first) this.enter(prof); else this.g.updateProfile(prof);
     };
@@ -217,14 +230,37 @@ export class UI {
         if (pl) { g.teleport(pl.pos.x + 2, pl.pos.z + 2); this.system(`Visiting ${pl.profile.name}`); } else this.system('Nobody by that name is online');
         return;
       }
-      if (cmd === 'home') { const h = homeOf(g); if (h) g.teleport(h.x, h.z); else { g.teleport(0, 70); this.system('You don\'t have a home yet - ask Mira at the fountain, or use the welcome tour. Took you to town.'); } return; }
-      if (cmd === 'town') { g.teleport(0, 70); return; }
+      if (cmd === 'home') { const h = REGION_ID === 'island' && homeOf(g); if (h) g.teleport(h.x, h.z); else { g.home(); if (REGION_ID === 'island') this.system('You don\'t have a home yet - ask Mira at the fountain, or use the welcome tour. Took you to town.'); } return; }
+      if (cmd === 'town' || cmd === 'spawn') { g.home(); return; }
       if (cmd === 'time') { this.setTime(arg); return; }
-      this.system('Commands: /w name msg · /near msg · /me action · /wave /cheer /clap /point /dance /sit · /tp name · /home · /town · /tour · /photo · /weather · /time noon|sunset|night|morning|world');
+      if (cmd === 'travel' || cmd === 'go') {
+        const id = Object.keys(REGIONS).find((k) => k === arg.toLowerCase() || REGIONS[k].name.toLowerCase().startsWith(arg.toLowerCase()));
+        if (id && arg) g.travel.go(id); else g.travel.open();
+        return;
+      }
+      if (cmd === 'places' || cmd === 'goto' && !arg) { this.listPlaces(); return; }
+      if (cmd === 'visit') { this.visitPlace(arg); return; }
+      if (cmd === 'hero' || cmd === 'become') { g.powers.command(arg); return; }
+      this.system('Commands: /w name msg · /near msg · /me action · /wave /cheer /clap /point /dance /sit · /tp name · /home · /spawn · /travel region · /places · /visit place · /hero name · /photo · /weather · /time noon|sunset|night|morning|world');
       return;
     }
     g.chat({ text: text.slice(0, 400), near: this.chatTab === 'near' });
     g.event('chat');
+  }
+
+  // the region's named places (castles, landmarks): /places lists them, /visit name goes there
+  listPlaces() {
+    const list = RM.places || [];
+    if (!list.length) { this.system('This region has no named places yet.'); return; }
+    this.system(`Places in ${REGION.name}: ${list.map((p) => p.name).join(' · ')}. Type /visit and a name, or open the map (M).`);
+  }
+  visitPlace(q) {
+    const list = RM.places || [];
+    const s = q.toLowerCase().trim();
+    const p = s && (list.find((x) => x.name.toLowerCase() === s) || list.find((x) => x.name.toLowerCase().startsWith(s)) || list.find((x) => x.name.toLowerCase().includes(s)));
+    if (!p) { this.listPlaces(); return; }
+    this.g.teleport(p.x, p.z);
+    this.system(`Welcome to ${p.name}${p.desc ? ' - ' + p.desc : ''}`);
   }
 
   setTime(v) {
@@ -455,14 +491,26 @@ export class UI {
     m.classList.add('show');
     if (this.mapDirty || !this.mapImg) this.renderMapImage();
     const c = $('#map-canvas');
-    const size = Math.min(innerWidth - 80, innerHeight - 160, 760);
+    const size = Math.min(innerWidth - 80, innerHeight - 160, HALF > 600 ? 900 : 760);
     c.width = c.height = size;
     this.drawWorld(c.getContext('2d'), size, size, { x: 0, z: 0, span: HALF * 2 });
     const labels = $('#map-labels');
-    labels.innerHTML = [...this.g.plots.entries()].filter(([, p]) => p.name).map(([k, p]) => {
-      const o = plotOrigin(k);
-      return `<span style="left:${((o.x + PLOT / 2 + HALF) / (2 * HALF)) * 100}%;top:${((o.z + PLOT / 2 + HALF) / (2 * HALF)) * 100}%">${esc(p.name)}</span>`;
-    }).join('');
+    const pct = (x, z) => `left:${((x + HALF) / (2 * HALF)) * 100}%;top:${((z + HALF) / (2 * HALF)) * 100}%`;
+    // the region's own places (castles, landmarks) in gold, clickable; players' named plots in white
+    labels.innerHTML = (RM.places || []).map((p, i) => `<span class="place ${p.major ? 'major' : ''}" data-place="${i}" style="${pct(p.x, p.z)}" title="${esc(p.desc || '')}">${esc(p.name)}</span>`).join('')
+      + [...this.g.plots.entries()].filter(([, p]) => p.name).map(([k, p]) => {
+        const o = plotOrigin(k);
+        return `<span style="${pct(o.x + PLOT / 2, o.z + PLOT / 2)}">${esc(p.name)}</span>`;
+      }).join('');
+    labels.onclick = (e) => {
+      const el = e.target.closest('[data-place]');
+      if (!el) return;
+      const p = RM.places[+el.dataset.place];
+      this.g.teleport(p.x, p.z);
+      $('#map').classList.remove('show');
+      this.toast(p.name);
+    };
+    $('#map .float-head h2').textContent = `${REGION.name} map`;
   }
 
   // ---------------------------------------------------------------- per frame
@@ -484,14 +532,16 @@ export class UI {
       $('#clock').classList.toggle('night', this.g.env.daylight < 0.4);
       const w = this.g.weather;
       if (w) {
-        const icon = { clear: this.g.env.daylight < 0.4 ? '☾' : '☀', cloudy: '☁', rain: '🌧', storm: '⛈', fog: '🌫' }[w.kind];
+        const icon = { clear: this.g.env.daylight < 0.4 ? '☾' : '☀', cloudy: '☁', rain: '🌧', storm: '⛈', fog: '🌫', snow: '❄', blizzard: '❄', haze: '☀' }[w.kind];
         const pill = $('#weather-pill');
         const txt = `${icon} ${WEATHER[w.kind].label}`;
         if (pill.textContent !== txt) { pill.textContent = txt; const f = w.forecast(this.g.now()); pill.title = `Next: ${WEATHER[f.next].label} in about ${f.minutes} min`; }
       }
       const p = this.g.player.pos;
       const plot = this.g.plotAt(p.x, p.z);
-      $('#where').textContent = plot ? (plot.name || 'Private plot') + ` · ${this.g.ownerName(plot.owner)}` : this.g.player.flying ? 'Flying' : this.g.player.mode === 'swim' ? 'Swimming' : 'Public land';
+      const zone = this.g.ambience && this.g.ambience.zone;
+      const area = zone ? (this.g.ambience.place ? `${this.g.ambience.place} · ${zone.name}` : zone.name) : 'Public land';
+      $('#where').textContent = plot ? (plot.name || 'Private plot') + ` · ${this.g.ownerName(plot.owner)}` : this.g.player.flying ? `Flying over ${area}` : this.g.player.mode === 'swim' ? 'Swimming' : area;
     }
   }
 
@@ -512,18 +562,22 @@ export class UI {
   // ---------------------------------------------------------------- townspeople
   npcDialog(p, line) {
     const el = $('#npc'), g = this.g;
-    el.querySelector('.npc-name').textContent = `${p.def.name} · ${p.def.role}`;
+    el.querySelector('.npc-name').textContent = p.def.role ? `${p.def.name} · ${p.def.role}` : p.def.name;
     el.querySelector('.npc-line').textContent = `"${line}"`;
+    // region characters can offer their own choices: [key, label, (game, person) => reply text or nothing]
+    const own = p.def.acts || [];
     const acts = p.def.guide
       ? [['tour', 'Show me around'], ['home', 'Find me a free home'], ['weather', 'What\'s the weather?'], ['bye', 'Bye!']]
-      : [['more', 'Tell me more'], ['bye', 'Bye!']];
-    el.querySelector('.npc-acts').innerHTML = acts.map(([k, l], i) => `<button class="${i ? 'ghost' : ''}" data-n="${k}">${l}</button>`).join('');
+      : [...own.map(([k, l]) => [k, l]), ['more', 'Tell me more'], ['bye', 'Bye!']];
+    el.querySelector('.npc-acts').innerHTML = acts.map(([k, l], i) => `<button class="${i ? 'ghost' : ''}" data-n="${esc(k)}">${esc(l)}</button>`).join('');
     el.querySelector('.npc-acts').onclick = (e) => {
       const b = e.target.closest('[data-n]');
       if (!b) return;
       const k = b.dataset.n;
+      const mine = own.find((a) => a[0] === k);
+      if (mine) { const reply = mine[2](g, p); if (reply) { el.querySelector('.npc-line').textContent = `"${reply}"`; p.av.say(reply); } else el.classList.remove('show'); return; }
       if (k === 'bye') { el.classList.remove('show'); p.av.setEmote('wave'); setTimeout(() => p.av.setEmote(null), 2500); return; }
-      if (k === 'more') { this.npcDialog(p, g.town.talk(p)); return; }
+      if (k === 'more') { this.npcDialog(p, (p.owner || g.town).talk(p)); return; }
       if (k === 'tour') { g.quests.show(); el.querySelector('.npc-line').textContent = '"Follow the checklist on the left - I\'ll tick things off as you go!"'; return; }
       if (k === 'home') { el.classList.remove('show'); g.quests.starterHome(); return; }
       if (k === 'weather') { const f = g.weather.forecast(g.now()); el.querySelector('.npc-line').textContent = `"Right now it's ${WEATHER[g.weather.kind].label.toLowerCase()}. In about ${f.minutes} minutes: ${WEATHER[f.next].label.toLowerCase()}."`; }

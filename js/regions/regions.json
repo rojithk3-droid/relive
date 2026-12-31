@@ -1,0 +1,28 @@
+{
+ "island": {
+  "name": "ReLive Island",
+  "group": "Home",
+  "module": "island",
+  "half": 512,
+  "cell": 2,
+  "spawn": [
+   0,
+   70
+  ],
+  "tz": 0,
+  "accent": "#46c2b4",
+  "blurb": "The shared island where it all started: the town square, your plots and everything everyone built.",
+  "zones": [
+   [
+    0,
+    40,
+    46
+   ],
+   [
+    -58,
+    40,
+    14
+   ]
+  ]
+ }
+}

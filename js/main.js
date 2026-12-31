@@ -10,7 +10,13 @@ import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
 import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
-import { QUALITY, DAY_MS, SPAWN, PLOT, plotKey, detectQuality, inTown } from './config.js';
+import { QUALITY, DAY_MS, SPAWN, PLOT, plotKey, detectQuality, inTown, REGION, REGION_ID, HALF } from './config.js';
+import { setRegionModule, RM } from './region.js';
+import { Ambience } from './ambience.js';
+import { People } from './people.js';
+import { suitTime } from './costume.js';
+import { Powers } from './powers.js';
+import { Travel } from './travel.js';
 import { Sound } from './audio.js';
 import { Weather } from './weather.js';
 import { Town } from './town.js';
@@ -19,9 +25,10 @@ import { Interact } from './interact.js';
 import { Quests } from './quests.js';
 import { Voice } from './voice.js';
 import { Vehicles } from './vehicles.js';
-import { setTextureQuality, buildMaterial } from './assets.js';
+import { setTextureQuality, buildMaterial, nightGlow, rainbowTime } from './assets.js';
 import { Terrain } from './terrain.js';
 import { Environment } from './environment.js';
+import { installHaze, installGrade, isCine, Smoke, FilmPass } from './cinematic.js';
 import { Trees } from './trees.js';
 import { WorldObjects } from './objects.js';
 import { Grass } from './grass.js';
@@ -36,6 +43,16 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem('rl.' + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('rl.' + k, JSON.stringify(v)); } catch { } },
 };
+
+// the region's own module (its map, landmarks and people) has to be in place before the world is built
+store.set('region', REGION_ID);
+try { setRegionModule((await import(`./regions/${REGION.module}.js`)).default); }
+catch (e) { console.warn('region module failed, using the plain landscape', e); setRegionModule({}); }
+// where you stood is remembered per region (the island keeps the original key)
+const POS_KEY = REGION_ID === 'island' ? 'pos' : 'pos.' + REGION_ID;
+
+installHaze();
+installGrade();
 
 class Game {
   constructor() {
@@ -77,6 +94,10 @@ class Game {
     this.interact = new Interact(this);
     this.quests = new Quests(this);
     this.voice = new Voice(this);
+    this.people = new People(this);
+    this.ambience = new Ambience(this);
+    this.powers = new Powers(this);
+    this.travel = new Travel(this);
     // browsers start audio only after the player clicks or presses a key
     const wake = () => this.sound.start();
     addEventListener('pointerdown', wake);
@@ -139,6 +160,12 @@ class Game {
     this.renderer.shadowMap.needsUpdate = true;
     this.env.setShadowSize(q.shadow);
     this.env.clouds.visible = q.clouds;
+    const cine = isCine(this.qualityName);
+    this.env.setCinematic(cine);
+    // High keeps its 2048 shadow map but spends it on a tighter area, so edges come out sharper
+    const sc = this.env.sun.shadow.camera, half = this.qualityName === 'high' ? 60 : 90;
+    sc.left = sc.bottom = -half; sc.right = sc.top = half; sc.updateProjectionMatrix();
+    if (REGION_ID === 'island') this.setSmoke(cine ? 24 : 10);
     this.terrain.setCheap(q.cheapTerrain);
     this.objects.setPropQuality(q.props, q.propShadows);
     this.trees.nearDist = q.treeNear;
@@ -146,6 +173,12 @@ class Game {
     this.trees.lodDirty = true;
     this.grass.build(q.grass, q.grassRadius);
     this.buildComposer();
+  }
+
+  // two campfires with smoke beside the town
+  setSmoke(steps) {
+    if (this.smoke) { for (const s of this.smoke) s.setSteps(steps); return; }
+    this.smoke = [[30, 66, 14, 2.6], [-30, 14, 20, 3.4]].map(([x, z, h, r]) => new Smoke(this.scene, x, this.terrain.heightAt(x, z), z, h, r, steps));
   }
 
   buildComposer() {
@@ -165,10 +198,11 @@ class Game {
       c.addPass(ao);
     }
     if (this.q.bloom) {
-      this.bloom = new UnrealBloomPass(new THREE.Vector2(w, h), 0.28, 0.5, 0.92);
+      this.bloom = new UnrealBloomPass(new THREE.Vector2(w, h), 0.13, 0.4, 0.95);
       c.addPass(this.bloom);
     } else this.bloom = null;
     c.addPass(new OutputPass());
+    if (isCine(this.qualityName)) c.addPass(new FilmPass(this.camera));
     if (this.q.aa === 'smaa') c.addPass(new SMAAPass(w * this.renderer.getPixelRatio(), h * this.renderer.getPixelRatio()));
     else if (this.q.aa === 'fxaa') { this.fxaa = new ShaderPass(FXAAShader); c.addPass(this.fxaa); }
     this.composer = c;
@@ -206,14 +240,21 @@ class Game {
     this.profile = profile;
     store.set(this.profileKey, profile);
     this.myAvatar = new Avatar(this.scene, profile);
-    const last = store.get('pos', null);
-    const p = last && Math.abs(last.x) < 700 ? last : { x: SPAWN.x, z: SPAWN.z };
+    // arriving through a portal or the atlas lands you at the region's front door, else where you left
+    const arrive = new URLSearchParams(location.search).get('arrive');
+    const last = arrive ? null : store.get(POS_KEY, null);
+    const p = last && Math.abs(last.x) < HALF + 200 && Math.abs(last.z) < HALF + 200 ? last : { x: SPAWN.x, z: SPAWN.z };
     this.player.setPosition(p.x, null, p.z);
-    this.player.camYaw = last?.yaw ?? 0;
+    this.player.camYaw = last?.yaw ?? (RM.spawnYaw || 0);
     this.trees.populate();
-    this.town.build();
-    this.wildlife.spawn();
-    this.player.setPosition(this.player.pos.x, null, this.player.pos.z);
+    if (REGION_ID === 'island') this.town.build();
+    // the region's landmarks, people and easter eggs
+    this.region = RM.build ? RM.build(this) || {} : {};
+    if (RM.wildlife) RM.wildlife(this.wildlife); else this.wildlife.spawn();
+    this.travel.build();
+    // a region whose front door is up in the air (Sokovia's floating city) puts you on it
+    if (RM.spawnY && (!last || (RM.onPlatform && RM.onPlatform(p.x, p.z)))) this.player.setPosition(this.player.pos.x, RM.spawnY, this.player.pos.z);
+    else this.player.setPosition(this.player.pos.x, null, this.player.pos.z);
     this.quests.render();
     this.net.connect(JSON.stringify(profile));
     this.loop();
@@ -268,14 +309,15 @@ class Game {
         if (!pl || !s) break;
         if (!pl.target) pl.pos.set(s.x, s.y, s.z);
         pl.target = new THREE.Vector3(s.x, s.y, s.z);
-        pl.heading = s.h; pl.speed = s.v; pl.mode = s.m; pl.voice = !!s.vc;
+        pl.heading = s.h; pl.speed = s.v; pl.mode = s.m; pl.vy = s.vy || 0; pl.voice = !!s.vc;
         this.vehicles.remoteState(+sid, s.vh || null);
+        this.powers.remoteState(+sid, s, pl);
         if (s.e !== undefined && s.e !== pl.emote) { pl.emote = s.e; pl.avatar.setEmote(s.e); }
         break;
       }
       case 'X': {
         const pl = this.players.get(+rest);
-        if (pl) { pl.avatar.dispose(); this.players.delete(+rest); this.ui.system(`${pl.profile.name || 'Someone'} left`); this.ui.refreshPeople(); }
+        if (pl) { pl.avatar.dispose(); this.powers.onLeave(+rest); this.players.delete(+rest); this.ui.system(`${pl.profile.name || 'Someone'} left`); this.ui.refreshPeople(); }
         break;
       }
       case 'O': {
@@ -302,9 +344,10 @@ class Game {
         break;
       }
       case 'A': {
-        const [, json] = f(2);
+        const [asid, json] = f(2);
         const a = parse(json);
-        if (a) this.interact.onAction(a);
+        if (a && a.k === 'pw') this.powers.onRemote(+asid, a);
+        else if (a) this.interact.onAction(a);
         break;
       }
       case 'V': {
@@ -421,6 +464,8 @@ class Game {
     if (this.voice && this.voice.on) s.vc = 1;
     const vh = this.vehicles && this.vehicles.stateFor();
     if (vh) s.vh = vh;
+    // hero extras: giant size, riding a dragon, a web line, invisibility
+    Object.assign(s, this.powers.stateFor());
     const json = JSON.stringify(s);
     if (!force && json === this.lastState && now - this.lastSend < 2000) return;
     this.lastState = json;
@@ -431,7 +476,11 @@ class Game {
   timeOfDay() {
     const fixed = { morning: 0.3, noon: 0.5, sunset: 0.74, night: 0.92 }[this.settings.time];
     if (fixed !== undefined) return fixed;
-    return ((this.now() - this.epoch) / DAY_MS + 0.33) % 1;
+    // each region runs on its own local time (Los Angeles is in the dark while India has breakfast)
+    const t = (((this.now() - this.epoch) / DAY_MS + 0.33 + (REGION.tz || 0) / 24) % 1 + 1) % 1;
+    // Gotham never sees the sun: its clock runs from dusk to dawn and back
+    if (RM.alwaysNight) return (0.8 + Math.abs(t - 0.5) * 0.8) % 1;
+    return t;
   }
 
   loop() {
@@ -440,23 +489,32 @@ class Game {
     const typing = this.ui.isTyping();
     this.player.leftDragOrbits = this.build.mode === 'explore';
     this.player.qeOrbit = !this.build.usesRotateKeys();
+    this.powers.preUpdate(dt, !typing);
     this.player.update(dt, !typing);
+    this.powers.update(dt, !typing);
     this.vehicles.update(dt);
     if (this.player.speed > 0.5 && this.myEmote) { this.myEmote = null; this.myAvatar.setEmote(null); }
-    this.myAvatar.update(dt, this.player.pos, this.player.heading, this.player.speed, this.player.mode);
+    this.myAvatar.update(dt, this.player.pos, this.player.heading, this.player.speed, this.player.mode, { vy: this.player.vel.y, look: this.player.camForward(), anchor: this.powers.swing?.anchor, busy: this.powers.busy });
     this.myAvatar.group.visible = this.player.camDist >= 1;
     this.player.updateCamera(dt);
+    this.powers.lateUpdate(dt);
     for (const pl of this.players.values()) {
       if (pl.target) pl.pos.lerp(pl.target, Math.min(1, dt * 10));
-      pl.avatar.update(dt, pl.pos, pl.heading, pl.speed, pl.mode);
+      pl.avatar.update(dt, pl.pos, pl.heading, pl.speed, pl.mode, { vy: pl.vy || 0, anchor: this.powers.remote.get(pl.sid)?.anchor });
     }
     if (this.ready) this.sendState();
 
     this.env.setTimeOfDay(this.timeOfDay());
     this.weather.update(dt);
     this.env.update(dt, this.player.pos, this.camera);
+    for (const s of this.smoke || []) s.update(dt, this.env.daylight);
     const night = 1 - this.env.daylight;
     buildMaterial('emissive').emissiveIntensity = 0.4 + night * 2.6;
+    // city windows and neon come on at dusk
+    const glow = Math.min(1, Math.max(0, (night - 0.25) * 1.6));
+    for (const m of nightGlow) m.emissiveIntensity = m.emissiveMap ? glow * 1.4 : 0.25 + glow * 2.6;
+    rainbowTime.value += dt;
+    suitTime.value += dt;
     this.updateLamps(dt, night);
     this.terrain.update();
     this.trees.update(dt, this.camera);
@@ -464,6 +522,10 @@ class Game {
     this.objects.updateCrops(dt);
     this.objects.updateLod(this.camera.position);
     this.town.update(dt);
+    if (this.region.update) this.region.update(dt);
+    this.people.update(dt);
+    this.ambience.update(dt);
+    this.travel.update(dt);
     this.wildlife.update(dt);
     this.build.update(dt);
     this.interact.update(dt);
@@ -482,7 +544,7 @@ class Game {
     this.adaptResolution(dt);
 
     this.saveTimer = (this.saveTimer || 0) + dt;
-    if (this.saveTimer > 3) { this.saveTimer = 0; store.set('pos', { x: this.player.pos.x, z: this.player.pos.z, yaw: this.player.camYaw }); }
+    if (this.saveTimer > 3) { this.saveTimer = 0; store.set(POS_KEY, { x: this.player.pos.x, z: this.player.pos.z, yaw: this.player.camYaw }); }
   }
 
   updateLamps(dt, night) {
@@ -533,6 +595,8 @@ class Game {
     this.player.flying = false;
     this.sendState(true);
   }
+  // the region's front door (the island's town square)
+  home() { this.teleport(SPAWN.x, SPAWN.z); }
 }
 
 const game = new Game();
